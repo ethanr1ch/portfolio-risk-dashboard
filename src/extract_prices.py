@@ -36,14 +36,22 @@ def get_prices(ticker, start=START_DATE, end=END_DATE, force=False):
         with open(cache_file) as f:
             return json.load(f)
 
+    api_key = os.getenv("PRICE_API_KEY")
+    if not api_key:
+        raise RuntimeError("PRICE_API_KEY is missing. Add it to your .env file.")
+
     print(f"Cache miss for {ticker}, calling the API")
     response = requests.get(
         PRICE_URL.format(ticker=ticker),
         params={"startDate": start, "endDate": end},
-        headers={"Authorization": f"Token {os.getenv('PRICE_API_KEY')}"},
+        headers={"Authorization": f"Token {api_key}"},
         timeout=15,
     )
+    response.raise_for_status()
     data = response.json()
+
+    if not isinstance(data, list) or not data:
+        raise ValueError(f"No price data returned for {ticker}")
 
     RAW_FOLDER.mkdir(parents=True, exist_ok=True)
     with open(cache_file, "w") as f:
@@ -52,7 +60,22 @@ def get_prices(ticker, start=START_DATE, end=END_DATE, force=False):
     return data
 
 
+def get_all_prices(tickers, start=START_DATE, end=END_DATE):
+    """Fetch every ticker. A failure is reported and skipped, not fatal."""
+    results = {}
+    failed = []
+    for ticker in tickers:
+        try:
+            results[ticker] = get_prices(ticker, start, end)
+        except (requests.RequestException, ValueError) as error:
+            print(f"Skipping {ticker}: {error}")
+            failed.append(ticker)
+    return results, failed
+
+
 if __name__ == "__main__":
-    data = get_prices("AAPL")
-    print("Records returned:", len(data))
-    print("First record:", data[0])
+    portfolio = load_portfolio()
+    prices, failed = get_all_prices(portfolio["ticker"].tolist())
+    print(f"Fetched {len(prices)} tickers, skipped {len(failed)}")
+    if failed:
+        print("Failed:", failed)
