@@ -29,7 +29,7 @@ def load_portfolio(path=PORTFOLIO_FILE):
 
 def get_prices(ticker, start=START_DATE, end=END_DATE, force=False):
     """Return daily prices for one ticker, using the saved copy when available."""
-    cache_file = RAW_FOLDER / f"prices_{ticker}.json"
+    cache_file = RAW_FOLDER / f"prices_{ticker}_{start}_{end}.json"
 
     if cache_file.exists() and not force:
         print(f"Cache hit for {ticker}")
