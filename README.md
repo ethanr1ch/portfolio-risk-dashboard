@@ -6,6 +6,8 @@ IST356 final project. *(Replace this with a one-paragraph description: the quest
 Extracts prices (API), risk-free rates (FRED API), factor returns (Fama-French file), and sector labels (Playwright scrape); transforms them with pandas; computes portfolio risk metrics; serves them through FastAPI; and shows them in a Streamlit dashboard.
 
 ## Install
+The easiest way is the dev container (`.devcontainer/`, based on the IST356 course image by Michael Fudge): open the repo in VS Code and choose "Reopen in Container". Or install locally:
+
 ```bash
 pip install -r requirements.txt
 python -m playwright install chromium
