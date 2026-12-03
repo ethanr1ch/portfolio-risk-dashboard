@@ -27,8 +27,16 @@ def load_portfolio(path=PORTFOLIO_FILE):
     return df
 
 
-def get_prices(ticker, start=START_DATE, end=END_DATE):
-    """Fetch daily prices for one ticker from Tiingo, save the raw JSON, and return it."""
+def get_prices(ticker, start=START_DATE, end=END_DATE, force=False):
+    """Return daily prices for one ticker, using the saved copy when available."""
+    cache_file = RAW_FOLDER / f"prices_{ticker}.json"
+
+    if cache_file.exists() and not force:
+        print(f"Cache hit for {ticker}")
+        with open(cache_file) as f:
+            return json.load(f)
+
+    print(f"Cache miss for {ticker}, calling the API")
     response = requests.get(
         PRICE_URL.format(ticker=ticker),
         params={"startDate": start, "endDate": end},
@@ -38,7 +46,7 @@ def get_prices(ticker, start=START_DATE, end=END_DATE):
     data = response.json()
 
     RAW_FOLDER.mkdir(parents=True, exist_ok=True)
-    with open(RAW_FOLDER / f"prices_{ticker}.json", "w") as f:
+    with open(cache_file, "w") as f:
         json.dump(data, f)
 
     return data
