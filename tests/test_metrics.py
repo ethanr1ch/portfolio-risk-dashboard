@@ -2,7 +2,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.metrics import annual_volatility, beta, historical_var, max_drawdown
+from src.metrics import (
+    annual_volatility,
+    beta,
+    factor_exposure,
+    historical_var,
+    max_drawdown,
+    sharpe_ratio,
+)
 
 
 def test_annual_volatility():
@@ -26,3 +33,31 @@ def test_historical_var():
 def test_beta_of_a_double_mover_is_two():
     market = pd.Series([0.01, -0.02, 0.03, 0.00])
     assert beta(market * 2, market) == pytest.approx(2.0)
+
+def test_sharpe_ratio():
+    returns = pd.Series([0.01, 0.03])
+    # excess returns are [0.00, 0.02]: mean 0.01, std 0.01*sqrt(2), so the ratio is sqrt(252)/sqrt(2)
+    assert sharpe_ratio(returns, 0.01) == pytest.approx(np.sqrt(126))
+
+
+def test_factor_exposure_recovers_known_betas():
+    rng = np.random.default_rng(0)
+    dates = pd.date_range("2024-01-01", periods=200, freq="B")
+    factors = pd.DataFrame(
+        {
+            "Mkt-RF": rng.normal(0, 0.01, 200),
+            "SMB": rng.normal(0, 0.005, 200),
+            "HML": rng.normal(0, 0.005, 200),
+            "RF": 0.0001,
+        },
+        index=dates,
+    )
+    # Build a portfolio with betas we chose ourselves, so we know the right answer
+    returns = factors["RF"] + 0.0002 + 1.2 * factors["Mkt-RF"] + 0.5 * factors["SMB"] - 0.3 * factors["HML"]
+
+    result = factor_exposure(returns, factors)
+
+    assert result["market"] == pytest.approx(1.2)
+    assert result["size"] == pytest.approx(0.5)
+    assert result["value"] == pytest.approx(-0.3)
+    assert result["alpha_annual"] == pytest.approx(0.0002 * 252)
