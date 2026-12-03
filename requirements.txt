@@ -1,0 +1,13 @@
+requests
+pandas
+numpy
+pyarrow
+python-dotenv
+playwright
+lxml
+streamlit
+plotly
+seaborn
+matplotlib
+fastapi[standard]
+pytest
