@@ -16,43 +16,54 @@ st.set_page_config(page_title="Portfolio Risk Dashboard", layout="wide")
 
 
 def clean(table):
-    """Tidy what the user typed: uppercase tickers, drop blanks, merge duplicates, scale weights to 100%."""
-    df = table.dropna(subset=["ticker", "weight_pct"]).copy()
+    """Tidy what the user typed: uppercase tickers, drop blanks, merge duplicates."""
+    df = table.dropna(subset=["ticker", "amount"]).copy()
     df["ticker"] = df["ticker"].str.strip().str.upper().str.replace(".", "-", regex=False)
-    df = df[(df["ticker"] != "") & (df["weight_pct"] > 0)]
+    df = df[(df["ticker"] != "") & (df["amount"] > 0)]
     if df.empty:
-        return pd.DataFrame(columns=["ticker", "weight"])
-    df = df.groupby("ticker", as_index=False)["weight_pct"].sum()
-    df["weight"] = df["weight_pct"] / df["weight_pct"].sum()
-    return df[["ticker", "weight"]]
+        return pd.DataFrame(columns=["ticker", "amount"])
+    return df.groupby("ticker", as_index=False)["amount"].sum()
 
 
 @st.cache_data(show_spinner="Fetching data and computing risk...")
-def run_analysis(portfolio, start, end):
+def run_analysis(portfolio, start, end, mode):
     """Cached, so the same portfolio and dates never recompute."""
-    return analyze(portfolio, start.isoformat(), end.isoformat())
+    return analyze(portfolio, start.isoformat(), end.isoformat(), mode)
 
 
 # Sidebar: the user's portfolio
-default = pd.read_csv("portfolio.csv")
-default["weight_pct"] = default["weight"] * 100
-
 st.sidebar.header("Your portfolio")
+mode_label = st.sidebar.radio("Enter your holdings as", ["Weights (%)", "Dollars ($)", "Shares"])
+mode = {"Weights (%)": "weights", "Dollars ($)": "dollars", "Shares": "shares"}[mode_label]
+column_label = {"weights": "Weight (%)", "dollars": "Amount ($)", "shares": "Shares"}[mode]
+
+default = pd.read_csv("portfolio.csv")
+if mode == "shares":
+    default["amount"] = 10.0  # placeholder share counts
+else:
+    default["amount"] = default["weight"] * {"weights": 100, "dollars": 100_000}[mode]
+
 with st.sidebar.form("portfolio_form"):
     start = st.date_input("Start date", date(2023, 12, 1))
     end = st.date_input("End date", date(2026, 11, 30))
     table = st.data_editor(
-        default[["ticker", "weight_pct"]],
+        default[["ticker", "amount"]],
         num_rows="dynamic",
         hide_index=True,
-        column_config={"weight_pct": st.column_config.NumberColumn("Weight (%)", min_value=0.0, format="%.1f")},
+        key=f"editor_{mode}",
+        column_config={"amount": st.column_config.NumberColumn(column_label, min_value=0.0)},
     )
     st.form_submit_button("Analyze", type="primary")
-st.sidebar.caption("Weights are scaled to add up to 100%. Add or delete rows in the table.")
+if mode == "weights":
+    st.sidebar.caption("Weights are scaled to add up to 100%.")
+elif mode == "shares":
+    st.sidebar.caption("Shares are valued at the latest close in your date range.")
+else:
+    st.sidebar.caption("Dollar amounts are turned into weights automatically.")
 
 portfolio = clean(table)
 if portfolio.empty:
-    st.error("Enter at least one ticker with a weight above 0.")
+    st.error("Enter at least one ticker with an amount above 0.")
     st.stop()
 if len(portfolio) > MAX_TICKERS:
     st.error(f"Please use {MAX_TICKERS} tickers or fewer.")
@@ -62,7 +73,7 @@ if start >= end:
     st.stop()
 
 try:
-    result = run_analysis(portfolio, start, end)
+    result = run_analysis(portfolio, start, end, mode)
 except (RuntimeError, ValueError, requests.RequestException) as error:
     st.error(f"Could not run the analysis: {error}")
     st.stop()
@@ -71,6 +82,7 @@ summary = result["summary"]
 returns = result["returns"]
 port = result["portfolio_returns"]
 fx = result["factor"]
+total_value = result["total_value"]
 
 st.title("Portfolio Risk Dashboard")
 st.caption(
@@ -88,6 +100,13 @@ c2.metric("Sharpe ratio", f"{summary['sharpe']:.2f}")
 c3.metric("Max drawdown", f"{summary['max_drawdown']:.1%}")
 c4.metric("Daily VaR (95%)", f"{summary['var_95']:.2%}")
 c5.metric("Beta vs SPY", f"{summary['beta_vs_spy']:.2f}")
+
+# In dollars, when the user entered dollars or shares
+if total_value is not None:
+    v1, v2, v3 = st.columns(3)
+    v1.metric("Portfolio value", f"${total_value:,.0f}")
+    v2.metric("A bad day (95% VaR)", f"-${summary['var_95'] * total_value:,.0f}")
+    v3.metric("Worst peak-to-trough loss", f"-${-summary['max_drawdown'] * total_value:,.0f}")
 
 # Growth of $10,000
 st.subheader("Growth of $10,000")
@@ -129,6 +148,12 @@ fig_corr = px.imshow(
     returns.corr().round(2), text_auto=True, zmin=-1, zmax=1, color_continuous_scale="RdBu_r"
 )
 st.plotly_chart(fig_corr, use_container_width=True)
+
+# Your positions (only when dollars or shares were entered)
+if total_value is not None:
+    st.subheader("Your positions")
+    positions = result["positions"].rename(columns={"amount": column_label, "value": "value ($)"})
+    st.dataframe(positions.round(3), use_container_width=True, hide_index=True)
 
 # Per-holding table
 st.subheader("Risk by holding")
