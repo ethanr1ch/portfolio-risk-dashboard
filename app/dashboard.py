@@ -9,6 +9,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # lets Streamlit find our src package
 from src.analyze import analyze  # noqa: E402
+from src.explain import build_facts, explain  # noqa: E402
 
 MAX_TICKERS = 25
 
@@ -29,6 +30,12 @@ def clean(table):
 def run_analysis(portfolio, start, end, mode):
     """Cached, so the same portfolio and dates never recompute."""
     return analyze(portfolio, start.isoformat(), end.isoformat(), mode)
+
+
+@st.cache_data(show_spinner="Writing plain-English explanations...")
+def get_explanations(facts, level):
+    """Cached, so the same numbers never use up another AI request."""
+    return explain(facts, level)
 
 
 # Sidebar: the user's portfolio
@@ -61,6 +68,11 @@ elif mode == "shares":
 else:
     st.sidebar.caption("Dollar amounts are turned into weights automatically.")
 
+st.sidebar.divider()
+st.sidebar.header("Plain English")
+explain_on = st.sidebar.toggle("Explain everything in plain English", value=True)
+level = st.sidebar.radio("Reading level", ["Beginner", "Intermediate"], horizontal=True)
+
 portfolio = clean(table)
 if portfolio.empty:
     st.error("Enter at least one ticker with an amount above 0.")
@@ -78,6 +90,17 @@ except (RuntimeError, ValueError, requests.RequestException) as error:
     st.error(f"Could not run the analysis: {error}")
     st.stop()
 
+explanations, source = {}, None
+if explain_on:
+    explanations, source = get_explanations(build_facts(result), level)
+
+
+def note(section):
+    """Show the plain-English explanation for one part of the dashboard."""
+    if explanations:
+        st.info(explanations[section])
+
+
 summary = result["summary"]
 returns = result["returns"]
 port = result["portfolio_returns"]
@@ -93,6 +116,16 @@ st.caption(
 if result["skipped"]:
     st.warning(f"These tickers could not be fetched and are excluded: {', '.join(result['skipped'])}")
 
+if explanations:
+    note("overview")
+    if source == "fallback":
+        st.caption("The AI service was unavailable, so these are standard explanations written from templates.")
+    else:
+        st.caption(
+            "Explanations are AI-generated from the numbers below (percentages only, no dollar amounts) "
+            "and can contain mistakes. Not investment advice."
+        )
+
 # Headline numbers
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("Annual volatility", f"{summary['volatility']:.1%}")
@@ -100,6 +133,17 @@ c2.metric("Sharpe ratio", f"{summary['sharpe']:.2f}")
 c3.metric("Max drawdown", f"{summary['max_drawdown']:.1%}")
 c4.metric("Daily VaR (95%)", f"{summary['var_95']:.2%}")
 c5.metric("Beta vs SPY", f"{summary['beta_vs_spy']:.2f}")
+
+if explanations:
+    with st.expander("What do these five numbers mean?", expanded=True):
+        for title, key in [
+            ("Annual volatility", "volatility"),
+            ("Sharpe ratio", "sharpe"),
+            ("Max drawdown", "max_drawdown"),
+            ("Daily VaR (95%)", "var"),
+            ("Beta vs SPY", "beta"),
+        ]:
+            st.markdown(f"**{title}.** {explanations[key]}")
 
 # In dollars, when the user entered dollars or shares
 if total_value is not None:
@@ -117,6 +161,7 @@ fig = px.line(
     color_discrete_map={"Portfolio": "#2ECC71", "SPY": "#9AA0A6"},
 )
 st.plotly_chart(fig, use_container_width=True)
+note("growth")
 
 # Sector weights and factor exposure, side by side
 sectors = result["sectors"].rename_axis("Sector").reset_index()
@@ -127,6 +172,7 @@ with left:
         sectors.sort_values("weight"), x="weight", y="Sector", orientation="h", text_auto=".0%"
     )
     st.plotly_chart(fig_sector, use_container_width=True)
+    note("sectors")
 with right:
     st.subheader("Factor exposure")
     fig_fx = px.bar(
@@ -141,6 +187,7 @@ with right:
         f"Fama-French 3-factor regression on {int(fx['days'])} days "
         f"(R² = {fx['r_squared']:.2f}). Factor data ends 2026-09-30."
     )
+    note("factors")
 
 # Correlation heatmap
 st.subheader("How the holdings move together")
@@ -148,6 +195,7 @@ fig_corr = px.imshow(
     returns.corr().round(2), text_auto=True, zmin=-1, zmax=1, color_continuous_scale="RdBu_r"
 )
 st.plotly_chart(fig_corr, use_container_width=True)
+note("heatmap")
 
 # Your positions (only when dollars or shares were entered)
 if total_value is not None:
@@ -158,4 +206,5 @@ if total_value is not None:
 # Per-holding table
 st.subheader("Risk by holding")
 st.caption("SPY is shown as the benchmark.")
+note("holdings")
 st.dataframe(result["holdings"].round(3), use_container_width=True)
