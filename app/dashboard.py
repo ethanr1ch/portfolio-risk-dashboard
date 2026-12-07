@@ -95,10 +95,15 @@ if explain_on:
     explanations, source = get_explanations(build_facts(result), level)
 
 
+def safe(text):
+    """Stop Streamlit from reading dollar signs as math formulas."""
+    return text.replace("$", "\\$")
+
+
 def note(section):
     """Show the plain-English explanation for one part of the dashboard."""
     if explanations:
-        st.info(explanations[section])
+        st.info(safe(explanations[section]))
 
 
 summary = result["summary"]
@@ -143,7 +148,7 @@ if explanations:
             ("Daily VaR (95%)", "var"),
             ("Beta vs SPY", "beta"),
         ]:
-            st.markdown(f"**{title}.** {explanations[key]}")
+                st.markdown(f"**{title}.** {safe(explanations[key])}")
 
 # In dollars, when the user entered dollars or shares
 if total_value is not None:
